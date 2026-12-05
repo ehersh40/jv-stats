@@ -156,7 +156,7 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1p
 .sub-tile .nm { font-weight: 700; white-space: normal; text-align: center; }
 
 /* ===== Substitution sheet ===== */
-.sub-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+.sub-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: start; }
 .sub-h { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
 .sub-chip {
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%;
@@ -190,7 +190,29 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1p
 .role-F { --c: var(--info); }
 .role-U { --c: var(--good); }
 .pg-warn { color: var(--warn); font-weight: 700; }
-.plan-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; max-height: 55vh; overflow: auto; }
+.grade {
+  display: inline-block; font-size: 10px; font-weight: 700; line-height: 1.5; padding: 0 5px; margin-left: 4px;
+  border-radius: 6px; vertical-align: 1px; color: var(--muted); border: 1px solid var(--line);
+}
+.mix-item { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.mix-item:last-of-type { border-bottom: 0; }
+.mix-item button { min-height: 38px; width: 42px; padding: 0; font-size: 20px; font-weight: 700; }
+.mix-item b { width: 22px; text-align: center; font-size: 18px; }
+.slot-list { display: grid; gap: 6px; margin-bottom: 4px; }
+.slot {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; min-height: 42px;
+  padding: 6px 12px; border: 2px solid var(--line); background: var(--surface-2);
+}
+.slot .pos-txt { width: 22px; }
+.slot.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
+.link { color: var(--accent); font-weight: 700; text-decoration: underline; cursor: pointer; }
+
+/* ===== Season ===== */
+.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 4px; }
+.kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 8px; text-align: center; }
+.kpi-v { font-size: 22px; font-weight: 800; line-height: 1.1; }
+.kpi-l { font-size: 11px; color: var(--muted); margin-top: 3px; }
+.plan-pick { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 8px; max-height: 55vh; overflow: auto; }
 .sub-last { min-height: 20px; margin: 4px 0 10px; color: var(--good); }
 
 /* ===== Stat pad ===== */

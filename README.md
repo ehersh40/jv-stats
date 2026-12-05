@@ -64,19 +64,26 @@ Open it once with internet access. After that it works offline.
 
 ## Using the app
 
-1. **Roster tab:** add each player's number, name and role: **PG** (point guard), **F** (forward) or **U** (utility).
-   Tap **Edit** to change a role later.
+1. **Roster tab:** add each player's number, name, role (**PG** point guard, **F** forward or **U** utility)
+   and grade (3rd–12th). Tap **Edit** to change them later.
 2. **Games → + New Game:** enter the opponent, date and home/away, and uncheck anyone not dressed.
-3. **Plan (optional, before the game):** open the game's **Plan** tab to set a starting five and a
-   mid-quarter group for each quarter. The bench for each group is listed under it.
-   - **✨ Auto-fill fair rotation** spreads shifts as evenly as possible, rests players who just came off,
-     keeps at least one point guard in every group, and gives any extra shifts to whoever has played the fewest
-     quarters this season. Tap any group to adjust it.
-   - A group with no point guard shows **⚠ No point guard**. It's a warning only; you can still use that lineup.
+   The game opens on the **Plan** tab.
+3. **Plan:** set a starting five and a mid-quarter group for each quarter. The bench for each group is listed under it.
+   - **Every group of 5 needs at least:** one point guard, plus the grade mix you set with − / +
+     (for example 2 5th graders and 2 6th graders). The grade mix is saved for every game.
+   - **✨ Auto-fill fair rotation** follows those rules, spreads shifts as evenly as possible, rests players who just
+     came off, and gives any extra shifts to whoever has played the fewest quarters this season. Tap any group to adjust it.
+   - Each full group shows its positions (**PG, F, F, C, IG**), exactly as they'll appear on Track. Positions are
+     filled from roster roles, and players staying on from the group before keep their spot. To change them,
+     tap the group, then tap two players under **Positions** to swap them.
+   - A group that breaks a rule shows a warning, like **⚠ No point guard** or **⚠ Only 1 of 2 5th graders**.
+     It's a warning only; you can still use that lineup.
    - **Playing time** shows each player's planned shifts next to the quarters she actually played.
-   - While tracking, each quarter starts with its planned five, and **⇄ Sub** offers the planned change as one button.
+   - A quarter's planned five is on the court until the quarter starts (its first stat or opponent basket), so plan
+     changes always show up on Track. Once a quarter is under way, use **⇄ Sub** to change who's on;
+     **⇄ Sub** also offers the planned mid-quarter change as one button.
 4. **Track:**
-   - When the game starts, pick your starting five. Only the 5 players on the court are shown.
+   - Only the 5 players on the court are shown. With no plan, tap **⇄ Set lineup** to pick your starting five.
    - Tap **⇄ Sub**, then tap who's coming out and who's going in. Each quarter remembers its own lineup,
      and a new quarter starts with whoever finished the last one.
    - Each tile shows its position: **PG, F, F, C, IG** (inbounds guard). Positions are filled from roster roles,
@@ -98,7 +105,9 @@ Open it once with internet access. After that it works offline.
    then texts or emails it to you. Save the attachment to your phone (iPhone: **Save to Files**; Android: **Download**),
    then go to **Games → Import game file…** and pick it. Players are matched to your roster by number and name.
    Importing the same game again asks whether to replace your copy.
-7. **Settings:** change the team name, **Back up** all data to a file, and **Restore** it on a new phone.
+7. **Season tab:** record, team averages and every player's totals or per-game numbers across all games,
+   including games played (GP) and quarters played. **Share season CSV** sends it as a spreadsheet.
+8. **Settings:** change the team name, **Back up** all data to a file, and **Restore** it on a new phone.
 
 ### About texting the CSV
 iMessage, RCS (Android-to-Android), email and Google Drive handle CSV attachments well.

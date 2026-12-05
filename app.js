@@ -30,12 +30,14 @@ const TEAM_FOUL_BONUS = 5;                    // highlight team fouls at this co
 const COURT_SIZE = 5;                         // players on the floor at once
 const ROLES = { PG: 'Point guard', F: 'Forward', U: 'Utility' };
 const MIN_PG = 1;                             // the rotation planner keeps at least this many point guards on
+const GRADES = ['3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
 // Court positions by lineup slot, and which roster roles suit each one (best first)
 const POSITIONS = ['PG', 'F', 'F', 'C', 'IG'];
 const SLOT_PREFS = { PG: ['PG', 'U', 'F'], F: ['F', 'U', 'PG'], C: ['U', 'F', 'PG'], IG: ['U', 'PG', 'F'] };
 
 /* ---------- Storage ---------- */
-function defaultDB() { return { version: 1, teamName: 'JV Girls', roster: [], games: [] }; }
+// gradeMix: the least number of players from each grade in every planned group, e.g. { 9: 2, 10: 2 }
+function defaultDB() { return { version: 1, teamName: 'JV Girls', roster: [], games: [], gradeMix: {} }; }
 function load() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
@@ -49,7 +51,7 @@ function save() {
 }
 let db = load();
 
-const state = { view: 'games', gameId: null, sub: 'track', selected: null, posPick: null };
+const state = { view: 'games', gameId: null, sub: 'track', selected: null, posPick: null, seasonMode: 'avg' };
 
 /* ---------- Helpers ---------- */
 const $app = document.getElementById('app');
@@ -70,27 +72,87 @@ function roleOf(g, id) {
 const roleTag = role => role ? `<span class="role role-${role}">${role}</span>` : '';
 const roleSelect = (cur = '') => `<select name="role"><option value="">—</option>${Object.entries(ROLES).map(([k, v]) =>
   `<option value="${k}" ${cur === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
-const gamePlayer = p => ({ id: p.id, num: p.num, name: p.name, role: p.role || '' });
-// A full group with no point guard, on a team that has point guards
-function missingPG(g, ids) {
-  if (ids.length < COURT_SIZE || !g.players.some(p => roleOf(g, p.id) === 'PG')) return false;
-  return ids.filter(id => roleOf(g, id) === 'PG').length < MIN_PG;
+// Grades work like roles: from the roster first, then the game's copy for imported players
+function gradeOf(g, id) {
+  const r = db.roster.find(x => x.id === id) || g.players.find(x => x.id === id);
+  return r && GRADES.includes(r.grade) ? r.grade : '';
 }
+const gradeName = gr => gr + (gr === '3' ? 'rd' : 'th');
+const gradeTag = gr => gr ? `<span class="grade">${gradeName(gr)}</span>` : '';
+const gradeSelect = (cur = '') => `<select name="grade"><option value="">—</option>${GRADES.map(gr =>
+  `<option value="${gr}" ${cur === gr ? 'selected' : ''}>${gradeName(gr)} grade</option>`).join('')}</select>`;
+const tags = (g, id) => roleTag(roleOf(g, id)) + gradeTag(gradeOf(g, id));
+const gamePlayer = p => ({ id: p.id, num: p.num, name: p.name, role: p.role || '', grade: p.grade || '' });
+
+// The rules every planned group of 5 should meet: a point guard, plus the grade mix.
+// Each need is capped at how many dressed players can meet it, so a short-handed night never asks the impossible.
+function groupRules(g) {
+  const avail = g.players.filter(p => !fouledOut(g, p.id));
+  const rules = [{ test: id => roleOf(g, id) === 'PG', need: MIN_PG, label: () => 'No point guard' }];
+  Object.entries(db.gradeMix || {}).forEach(([gr, n]) => {
+    if (n > 0) rules.push({ test: id => gradeOf(g, id) === gr, need: n, label: have => `Only ${have} of ${n} ${gradeName(gr)} graders` });
+  });
+  rules.forEach(r => { r.need = Math.min(r.need, avail.filter(p => r.test(p.id)).length); });
+  return rules.filter(r => r.need > 0);
+}
+// What a full group of 5 is missing, as short warnings
+function groupWarnings(g, ids) {
+  if (ids.length < COURT_SIZE) return [];
+  return groupRules(g).map(r => {
+    const have = ids.filter(r.test).length;
+    return have < r.need ? r.label(have) : '';
+  }).filter(Boolean);
+}
+const warnHTML = (list, prefix = '') => list.length ? `<span class="pg-warn">⚠ ${prefix}${list.join(' · ')}</span>` : '';
+const fouledOut = (g, id) => g.events.filter(e => e.p === id && e.s === 'PF').length >= 5;
 
 // Each game keeps a lineup per period: g.lineups = { Q1: [playerId, …], Q2: … }
 // A player's index in the lineup is her slot, so lineup[0] plays POSITIONS[0] (PG), and so on.
+// Until a quarter starts (its first stat or opponent basket, or a planned mid-quarter sub) its lineup
+// follows the plan; changing it by hand on the Track tab "pins" it so the plan stops overriding it.
 function onCourt(g) {
   const ids = (g.lineups && g.lineups[g.period]) || [];
   return ids.map(id => g.players.find(p => p.id === id)).filter(Boolean);
 }
-function setCourt(g, ids) {
-  g.lineups = g.lineups || {}; g.lineups[g.period] = ids;
+const isStarted = (g, q = g.period) => !!(g.started && g.started[q]) || g.events.some(e => e.q === q);
+const isPinned = (g, q = g.period) => !!(g.pinned && g.pinned[q]);
+// Writes who played, and where, for a period's current lineup
+function recordCourt(g, q = g.period) {
+  const ids = (g.lineups && g.lineups[q]) || [];
   g.played = g.played || {};   // everyone who has been on the court in each period
-  g.played[g.period] = [...new Set([...(g.played[g.period] || []), ...ids])];
+  g.played[q] = [...new Set([...(g.played[q] || []), ...ids])];
   if (ids.length < COURT_SIZE) return;
   g.pos = g.pos || {};         // positions each player has played in each period: g.pos.Q1[id] = ['PG', …]
-  const qp = g.pos[g.period] = g.pos[g.period] || {};
+  const qp = g.pos[q] = g.pos[q] || {};
   ids.forEach((id, i) => { qp[id] = qp[id] || []; if (!qp[id].includes(POSITIONS[i])) qp[id].push(POSITIONS[i]); });
+}
+function startQuarter(g, q = g.period) {
+  if (isStarted(g, q)) return;
+  g.started = g.started || {}; g.started[q] = true;
+  recordCourt(g, q);
+}
+// A lineup change made on the Track tab
+function setCourt(g, ids) {
+  g.lineups = g.lineups || {}; g.lineups[g.period] = ids;
+  g.pinned = g.pinned || {}; g.pinned[g.period] = true;
+  if (isStarted(g)) recordCourt(g);
+}
+function prevLineup(g, q) {
+  for (let i = PERIODS.indexOf(q) - 1; i >= 0; i--) {
+    const ids = g.lineups && g.lineups[PERIODS[i]];
+    if (ids && ids.length) return ids;
+  }
+  return [];
+}
+// Brings a not-yet-started quarter in line with its plan, or else the five from the quarter before
+function syncLineup(g) {
+  const q = g.period;
+  if (isStarted(g, q) || isPinned(g, q)) return;
+  const prev = prevLineup(g, q), planned = planFor(g, q, 'start');
+  const cur = (g.lineups && g.lineups[q]) || [];
+  g.lineups = g.lineups || {};
+  g.lineups[q] = planned.length === COURT_SIZE ? [...planned]   // a full plan already has its positions
+    : planned.length ? placeLineup(g, planned, prev) : prev.length ? [...prev] : cur;
 }
 // Orders players into slots: anyone in `keep` stays in her old slot, the rest fill open slots by role
 function placeLineup(g, ids, keep = []) {
@@ -116,6 +178,22 @@ function planFor(g, q, part) {
   return ids.filter(id => g.players.some(p => p.id === id));
 }
 function setPlan(g, q, part, ids) { g.plan = g.plan || {}; g.plan[q] = g.plan[q] || {}; g.plan[q][part] = ids; }
+// The group just before this one in game order (Q1 start, Q1 mid, Q2 start, …)
+function prevGroup(g, q, part) {
+  const order = shiftOrder(), i = order.findIndex(([a, b]) => a === q && b === part);
+  return i > 0 ? planFor(g, ...order[i - 1]) : [];
+}
+// A full planned group is kept in position order (PG, F, F, C, IG), the same as Track uses, so the plan shows
+// exactly where everyone will play. Players in `keep` stay in their spots; everyone else is placed by role.
+function arrangeGroup(g, q, part, ids, keep = prevGroup(g, q, part)) {
+  return ids.length === COURT_SIZE ? placeLineup(g, ids, keep) : ids;
+}
+// Plans made before positions were planned: put each full group into position order once
+function ensurePlanOrder(g) {
+  if (g.planOrdered) return;
+  shiftOrder().forEach(([q, part]) => setPlan(g, q, part, arrangeGroup(g, q, part, planFor(g, q, part))));
+  g.planOrdered = true;
+}
 function planCounts(g) {
   const c = {}; g.players.forEach(p => { c[p.id] = 0; });
   shiftOrder().forEach(([q, part]) => planFor(g, q, part).forEach(id => { c[id]++; }));
@@ -138,27 +216,26 @@ function seasonQuarters(g) {
   });
   return c;
 }
-// Fewest planned shifts first, then players who sat out the previous shift, then fewest quarters this season
+// Ranks players by fewest planned shifts, then those who sat out the previous shift, then fewest quarters
+// this season; then takes them in that order, skipping anyone whose spot is needed to meet the group rules
 function suggestShift(g, q, part, season = seasonQuarters(g)) {
   const order = shiftOrder();
   const i = order.findIndex(([a, b]) => a === q && b === part);
   const prev = new Set(i > 0 ? planFor(g, ...order[i - 1]) : []);
   const counts = planCounts(g);
   planFor(g, q, part).forEach(id => { counts[id]--; });
-  const lines = box(g).lines;
-  const ranked = g.players.filter(p => !(lines[p.id] && lines[p.id].PF >= 5))
-    .sort((a, b) => counts[a.id] - counts[b.id] || prev.has(a.id) - prev.has(b.id)
-      || (season[a.id] || 0) - (season[b.id] || 0) || byNumber(a, b));
-  const pick = ranked.slice(0, COURT_SIZE);
-  // Not enough point guards: swap the lowest-ranked non-PG picks for the best-ranked PGs left over
-  const isPG = p => roleOf(g, p.id) === 'PG';
-  const spare = ranked.slice(COURT_SIZE).filter(isPG);
-  while (pick.filter(isPG).length < MIN_PG && spare.length) {
-    const i = pick.map(isPG).lastIndexOf(false);
-    if (i < 0) break;
-    pick[i] = spare.shift();
+  const ranked = g.players.filter(p => !fouledOut(g, p.id)).map(p => p.id)
+    .sort((a, b) => counts[a] - counts[b] || prev.has(a) - prev.has(b)
+      || (season[a] || 0) - (season[b] || 0) || byNumber(g.players.find(p => p.id === a), g.players.find(p => p.id === b)));
+  const rules = groupRules(g), pick = [];
+  const shortfall = ids => rules.reduce((s, r) => s + Math.max(0, r.need - ids.filter(r.test).length), 0);
+  for (const id of ranked) {
+    if (pick.length === COURT_SIZE) break;
+    if (shortfall([...pick, id]) <= COURT_SIZE - pick.length - 1) pick.push(id);
   }
-  return pick.map(p => p.id);
+  // Rules that can't all be met together: fill any open spots in ranked order
+  ranked.forEach(id => { if (pick.length < COURT_SIZE && !pick.includes(id)) pick.push(id); });
+  return pick;
 }
 
 let toastTimer;
@@ -212,7 +289,7 @@ function periodsPlayed(game, b) {
 function render() {
   document.body.classList.toggle('in-game', state.view === 'game');
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
-  const views = { games: viewGames, roster: viewRoster, settings: viewSettings, game: viewGame };
+  const views = { games: viewGames, season: viewSeason, roster: viewRoster, settings: viewSettings, game: viewGame };
   $app.innerHTML = (views[state.view] || viewGames)();
   if (state.view === 'game' && state.sub === 'track') requestWakeLock(); else releaseWakeLock();
 }
@@ -248,7 +325,7 @@ function viewRoster() {
   const items = [...db.roster].sort(byNumber).map(p => `
     <div class="roster-item">
       <div class="jersey num">${esc(p.num)}</div>
-      <div class="grow">${esc(p.name)} ${roleTag(ROLES[p.role] ? p.role : '')}</div>
+      <div class="grow">${esc(p.name)} ${roleTag(ROLES[p.role] ? p.role : '')}${gradeTag(GRADES.includes(p.grade) ? p.grade : '')}</div>
       <button class="btn-ghost" data-action="edit-player" data-id="${p.id}">Edit</button>
     </div>`).join('');
   return `
@@ -260,7 +337,10 @@ function viewRoster() {
         <label class="field grow" style="margin:0"><span>Name</span>
           <input name="name" type="text" maxlength="30" required></label>
       </div>
-      <label class="field" style="margin-bottom:0"><span>Role</span>${roleSelect()}</label>
+      <div class="row">
+        <label class="field grow" style="margin-bottom:0"><span>Role</span>${roleSelect()}</label>
+        <label class="field grow" style="margin-bottom:0"><span>Grade</span>${gradeSelect()}</label>
+      </div>
       <button class="btn-primary btn-block" style="margin-top:10px" type="submit">Add Player</button>
     </form>
     <div class="card">${items || '<div class="muted">No players yet.</div>'}</div>
@@ -288,9 +368,84 @@ function viewSettings() {
   `;
 }
 
+/* ---------- Season stats: every game added together ---------- */
+function seasonStats() {
+  const players = {}, team = emptyLine();
+  let opp = 0, w = 0, l = 0, t = 0;
+  const add = (A, B) => Object.keys(A).forEach(k => { A[k] += B[k] || 0; });
+  db.games.forEach(g => {
+    const b = box(g), qp = quartersPlayed(g), r = result(g, b);
+    if (r === 'W') w++; else if (r === 'L') l++; else if (r === 'T') t++;
+    add(team, b.team); opp += b.opp;
+    g.players.forEach(p => {
+      const L = b.lines[p.id] || emptyLine();
+      const s = players[p.id] = players[p.id] || { p, gp: 0, qtrs: 0, L: emptyLine() };
+      s.p = db.roster.find(x => x.id === p.id) || p;    // current name and number when she's still on the roster
+      if (qp[p.id] || Object.values(L).some(v => v)) s.gp++;
+      s.qtrs += qp[p.id] || 0;
+      add(s.L, L);
+    });
+  });
+  return { players: Object.values(players).filter(s => s.gp), team, opp, games: db.games.length, w, l, t };
+}
+function viewSeason() {
+  const S = seasonStats();
+  if (!S.games) return `<h1>Season</h1><div class="empty">No games yet. Season stats add up here as you play.</div>`;
+  const avg = state.seasonMode === 'avg';
+  const per = (v, gp) => gp ? (v / gp).toFixed(1) : '0.0';
+  const live = db.games.filter(g => !g.final).length;
+  const T = S.team, G = S.games;
+  const cols = ['GP', 'Qtrs', 'PTS', 'FG', 'FG%', '3PT', 'FT', 'FT%', 'REB', 'OR', 'AST', 'STL', 'BLK', 'TO', 'PF'];
+  const cells = (L, gp, qtrs) => {
+    const v = x => avg ? per(x, gp) : x;
+    return [gp, v(qtrs), v(L.PTS), `${v(L.FGM)}-${v(L.FGA)}`, pct(L.FGM, L.FGA), `${v(L.TPM)}-${v(L.TPA)}`, `${v(L.FTM)}-${v(L.FTA)}`,
+      pct(L.FTM, L.FTA), v(L.OREB + L.DREB), v(L.OREB), v(L.AST), v(L.STL), v(L.BLK), v(L.TO), v(L.PF)];
+  };
+  const rows = [...S.players].sort((a, b) => (b.L.PTS / b.gp) - (a.L.PTS / a.gp) || byNumber(a.p, b.p));
+  const top = Math.max(...rows.map(s => s.L.PTS / s.gp));
+  const body = rows.map(s => `<tr><td class="name">${esc(playerLabel(s.p))}</td>${cells(s.L, s.gp, s.qtrs).map((c, i) =>
+    `<td class="${i === 2 && top > 0 && s.L.PTS / s.gp === top ? 'hi' : ''}">${c}</td>`).join('')}</tr>`).join('');
+  const stat = (label, val) => `<div class="kpi"><div class="kpi-v num">${val}</div><div class="kpi-l">${label}</div></div>`;
+  return `
+    <div class="row spread"><h1>Season</h1><span class="muted num">${S.w}–${S.l}${S.t ? `–${S.t}` : ''}</span></div>
+    <div class="kpis">
+      ${stat('Points / game', per(T.PTS, G))}${stat('Allowed / game', per(S.opp, G))}
+      ${stat('FG%', pct(T.FGM, T.FGA))}${stat('3PT%', pct(T.TPM, T.TPA))}${stat('FT%', pct(T.FTM, T.FTA))}
+      ${stat('Rebounds / game', per(T.OREB + T.DREB, G))}${stat('Assists / game', per(T.AST, G))}
+      ${stat('Steals / game', per(T.STL, G))}${stat('Turnovers / game', per(T.TO, G))}
+    </div>
+    <div class="segmented">
+      <button class="${avg ? 'on' : ''}" data-action="season-mode" data-mode="avg">Per game</button>
+      <button class="${avg ? '' : 'on'}" data-action="season-mode" data-mode="tot">Totals</button>
+    </div>
+    <div class="table-wrap"><table>
+      <tr><th class="name">Player</th>${cols.map(c => `<th>${c}</th>`).join('')}</tr>
+      ${body}
+      <tr class="total"><td class="name">Team</td>${cells(T, G, 0).map((c, i) => `<td>${i === 1 ? '' : c}</td>`).join('')}</tr>
+    </table></div>
+    <p class="muted small">${G} game${G === 1 ? '' : 's'}${live ? `, including ${live} still in progress` : ''}. GP counts games a player got on the court; per-game numbers divide by her GP. Swipe the table sideways for every column.</p>
+    <button class="btn-block" data-action="share-season">📤 Share season CSV</button>
+  `;
+}
+function seasonCSV() {
+  const S = seasonStats();
+  const cp = (m, a) => a ? Math.round((m / a) * 100) + '%' : '';
+  const per = (v, gp) => gp ? (v / gp).toFixed(1) : '';
+  const rows = [['Team', db.teamName], ['Record', `${S.w}-${S.l}${S.t ? `-${S.t}` : ''}`], ['Games', S.games], [],
+    ['#', 'Player', 'GP', 'Quarters', 'PTS', 'PPG', 'FGM', 'FGA', 'FG%', '3PM', '3PA', '3P%', 'FTM', 'FTA', 'FT%',
+      'OREB', 'DREB', 'REB', 'RPG', 'AST', 'APG', 'STL', 'BLK', 'TO', 'PF']];
+  const line = (num, name, gp, qtrs, L) => [num, name, gp, qtrs, L.PTS, per(L.PTS, gp), L.FGM, L.FGA, cp(L.FGM, L.FGA),
+    L.TPM, L.TPA, cp(L.TPM, L.TPA), L.FTM, L.FTA, cp(L.FTM, L.FTA), L.OREB, L.DREB, L.OREB + L.DREB,
+    per(L.OREB + L.DREB, gp), L.AST, per(L.AST, gp), L.STL, L.BLK, L.TO, L.PF];
+  [...S.players].sort((a, b) => byNumber(a.p, b.p)).forEach(s => rows.push(line(s.p.num, s.p.name, s.gp, s.qtrs, s.L)));
+  rows.push(line('', 'TEAM', S.games, '', S.team));
+  return rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+}
+
 function viewGame() {
   const g = getGame(state.gameId);
   if (!g) { state.view = 'games'; return viewGames(); }
+  ensurePlanOrder(g);
   const b = box(g);
   const header = `
     <div class="row spread" style="margin-bottom:8px">
@@ -304,7 +459,7 @@ function viewGame() {
       <div class="right"><div class="team">${esc(g.opponent)}</div><div class="pts num">${b.opp}</div></div>
     </div>
     <div class="subtabs">
-      ${['track', 'plan', 'box', 'share'].map(s => `<button class="${state.sub === s ? 'on' : ''}" data-action="sub" data-sub="${s}">${{ track: 'Track', plan: 'Plan', box: 'Box Score', share: 'Share' }[s]}</button>`).join('')}
+      ${['plan', 'track', 'box', 'share'].map(s => `<button class="${state.sub === s ? 'on' : ''}" data-action="sub" data-sub="${s}">${{ track: 'Track', plan: 'Plan', box: 'Box Score', share: 'Share' }[s]}</button>`).join('')}
     </div>`;
   const body = state.sub === 'box' ? viewBox(g, b) : state.sub === 'share' ? viewShare(g, b)
     : state.sub === 'plan' ? viewPlan(g) : viewTrack(g, b);
@@ -315,8 +470,7 @@ function viewTrack(g, b) {
   if (g.final) {
     return `<div class="empty">This game is final.<br><br><button data-action="reopen">Reopen to edit stats</button></div>`;
   }
-  // Nobody on the court yet but this quarter has a planned five: put them out there
-  if (!onCourt(g).length && planFor(g, g.period, 'start').length) { setCourt(g, placeLineup(g, planFor(g, g.period, 'start'))); save(); }
+  syncLineup(g); save();
   const qFouls = b.byQ[g.period].fouls;
   const periods = `<div class="segmented">${PERIODS.map(q => `<button class="${g.period === q ? 'on' : ''}" data-action="period" data-q="${q}">${q}</button>`).join('')}</div>`;
   const court = onCourt(g);
@@ -377,26 +531,44 @@ function viewPlan(g) {
   const max = Math.max(...vals);
   const time = players.map(p => `
     <div class="pt-item ${max - counts[p.id] >= 2 ? 'low' : ''}">
-      <b class="num" style="width:34px">#${esc(p.num)}</b><span class="grow">${esc(p.name)} ${roleTag(roleOf(g, p.id))}</span>
+      <b class="num" style="width:34px">#${esc(p.num)}</b><span class="grow">${esc(p.name)} ${tags(g, p.id)}</span>
       <span class="num c">${counts[p.id]}</span><span class="num c muted">${played[p.id]}</span></div>`).join('');
   const shift = (q, part) => {
     const ids = planFor(g, q, part), on = new Set(ids);
-    const five = ids.map(id => g.players.find(p => p.id === id)).sort(byNumber);
+    const full = ids.length === COURT_SIZE;   // full groups show in position order
+    const five = full ? ids.map(id => g.players.find(p => p.id === id)) : ids.map(id => g.players.find(p => p.id === id)).sort(byNumber);
     const bench = players.filter(p => !on.has(p.id));
     return `<button class="plan-shift" data-action="plan-edit" data-q="${q}" data-part="${part}">
-      <span class="small muted">${SHIFTS[part]}${ids.length < COURT_SIZE ? ` · ${ids.length}/${COURT_SIZE}` : ''}${missingPG(g, ids) ? ' <span class="pg-warn">⚠ No point guard</span>' : ''}</span>
-      <span class="plan-five">${five.map(p => `<span class="pchip">#${esc(p.num)} ${esc(p.name)}${roleTag(roleOf(g, p.id))}</span>`).join('') || '<span class="muted">Tap to pick 5</span>'}</span>
+      <span class="small muted">${SHIFTS[part]}${ids.length < COURT_SIZE ? ` · ${ids.length}/${COURT_SIZE}` : ''} ${warnHTML(groupWarnings(g, ids))}</span>
+      <span class="plan-five">${five.map((p, i) => `<span class="pchip">${full ? `<b class="pos-txt">${POSITIONS[i]}</b> ` : ''}#${esc(p.num)} ${esc(p.name)}${tags(g, p.id)}</span>`).join('') || '<span class="muted">Tap to pick 5</span>'}</span>
       ${ids.length ? `<span class="small muted">Bench: ${bench.map(p => esc(p.name)).join(', ') || '—'}</span>` : ''}
     </button>`;
   };
-  const cards = PLAN_QS.map(q => `<div class="card"><b>${q}</b>${Object.keys(SHIFTS).map(part => shift(q, part)).join('')}</div>`).join('');
+  const qNote = q => isStarted(g, q) ? '<span class="muted small">In progress — use ⇄ Sub on Track to change who’s on</span>'
+    : isPinned(g, q) && planFor(g, q, 'start').length ? `<span class="muted small">Track lineup changed by hand · <span class="link" data-action="plan-use" data-q="${q}">Use plan</span></span>` : '';
+  const cards = PLAN_QS.map(q => `<div class="card"><div class="row spread"><b>${q}</b>${qNote(q)}</div>${Object.keys(SHIFTS).map(part => shift(q, part)).join('')}</div>`).join('');
+  // Grade mix: one stepper per grade among tonight's players
+  const grades = GRADES.filter(gr => players.some(p => gradeOf(g, p.id) === gr));
+  const mix = db.gradeMix || {};
+  const mixRow = grades.length ? grades.map(gr => {
+    const n = mix[gr] || 0, dressed = players.filter(p => gradeOf(g, p.id) === gr).length;
+    return `<div class="mix-item"><span class="grow">${gradeName(gr)} grade <span class="muted small">(${dressed} here)</span></span>
+      <button data-action="mix" data-gr="${gr}" data-d="-1" ${n ? '' : 'disabled'} aria-label="Fewer">−</button>
+      <b class="num">${n}</b>
+      <button data-action="mix" data-gr="${gr}" data-d="1" aria-label="More">+</button></div>`;
+  }).join('') : '<p class="muted small" style="margin:0">Add each player’s grade on the Roster tab to set a grade mix.</p>';
   return `
     <div class="row">
       <button class="grow btn-primary" data-action="plan-auto">✨ Auto-fill fair rotation</button>
       <button class="btn-ghost" data-action="plan-clear">Clear</button>
     </div>
-    <p class="muted small">Plan a starting five and a mid-quarter group for each quarter. Planned fives load when a quarter starts, and ⇄ Sub offers the planned change with one tap.
-      ${players.some(p => roleOf(g, p.id) === 'PG') ? 'Auto-fill keeps a point guard in every group.' : 'Tag point guards on the Roster tab and auto-fill will keep one in every group.'}</p>
+    <p class="muted small">Plan a starting five and a mid-quarter group for each quarter. A quarter’s planned five is on the court until it starts, and ⇄ Sub offers the planned change with one tap.</p>
+    <div class="card">
+      <b>Every group of 5 needs at least</b>
+      <div class="mix-item"><span class="grow">Point guard <span class="muted small">(${players.filter(p => roleOf(g, p.id) === 'PG').length} here)</span></span><b class="num">${MIN_PG}</b></div>
+      ${mixRow}
+      <p class="muted small" style="margin:8px 0 0">Auto-fill and ✨ Suggest follow these, then even out playing time. Applies to every game.</p>
+    </div>
     <h2>Playing time</h2>
     <div class="card pt">
       <div class="pt-item small muted"><span class="grow">Player</span><span class="c">Planned<br>shifts</span><span class="c">Quarters<br>played</span></div>
@@ -542,11 +714,13 @@ function cleanImportedGame(raw) {
       || (open.filter(r => r.num === num).length === 1 ? open.find(r => r.num === num) : null);
     idMap[p.id] = mine ? mine.id : p.id;
     used.add(idMap[p.id]);
-    return { id: idMap[p.id], num, name, role: ROLES[p.role] ? p.role : '' };
+    return { id: idMap[p.id], num, name, role: ROLES[p.role] ? p.role : '', grade: GRADES.includes(p.grade) ? p.grade : '' };
   });
   const remap = ids => Array.isArray(ids) ? ids.map(id => idMap[id] || id) : [];
-  const lineups = {}, played = {}, plan = {}, pos = {};
+  const lineups = {}, played = {}, plan = {}, pos = {}, started = {}, pinned = {};
   PERIODS.forEach(q => {
+    if (g.started && g.started[q]) started[q] = true;
+    if (g.pinned && g.pinned[q]) pinned[q] = true;
     if (g.lineups && Array.isArray(g.lineups[q])) lineups[q] = remap(g.lineups[q]);
     if (g.played && Array.isArray(g.played[q])) played[q] = remap(g.played[q]);
     if (g.pos && g.pos[q] && typeof g.pos[q] === 'object') {
@@ -563,7 +737,7 @@ function cleanImportedGame(raw) {
     home: !!g.home,
     period: PERIODS.includes(g.period) ? g.period : 'Q1',
     final: !!g.final,
-    players, lineups, played, plan, pos,
+    players, lineups, played, plan, pos, started, pinned, planOrdered: !!g.planOrdered,
     events: g.events.filter(e => e && (e.s in STATS || e.s in OPP)).map(e => ({
       id: typeof e.id === 'string' ? e.id : uid(), p: e.p ? (idMap[e.p] || e.p) : null,
       s: e.s, q: PERIODS.includes(e.q) ? e.q : 'Q1', t: Number(e.t) || 0,
@@ -662,8 +836,11 @@ function editPlayerModal(id) {
         <label class="field" style="width:90px"><span>Number</span><input name="num" type="text" inputmode="numeric" maxlength="3" value="${esc(p.num)}" required></label>
         <label class="field grow"><span>Name</span><input name="name" type="text" maxlength="30" value="${esc(p.name)}" required></label>
       </div>
-      <label class="field"><span>Role</span>${roleSelect(p.role)}</label>
-      <p class="muted small">Name and number changes apply to future games; past box scores keep the ones used at the time. Role changes apply to rotation plans right away.</p>
+      <div class="row">
+        <label class="field grow"><span>Role</span>${roleSelect(p.role)}</label>
+        <label class="field grow"><span>Grade</span>${gradeSelect(p.grade)}</label>
+      </div>
+      <p class="muted small">Name and number changes apply to future games; past box scores keep the ones used at the time. Role and grade changes apply to rotation plans right away.</p>
       <div class="row">
         <button type="button" class="btn-danger" data-action="delete-player" data-id="${p.id}">Remove</button>
         <span class="grow"></span>
@@ -720,7 +897,7 @@ function subModal() {
     const fcls = L.PF >= 5 ? 'f5' : L.PF >= 4 ? 'f4' : '';
     const pos = slot != null && court.length === COURT_SIZE ? `<span class="pos-txt">${POSITIONS[slot]}</span> ` : '';
     return `<button class="sub-chip ${subPick[side] === p.id ? 'sel' : ''} ${fcls}" data-action="sub-pick" data-side="${side}" data-id="${p.id}">
-      <span>${pos}<b class="num">#${esc(p.num)}</b> ${esc(p.name)} ${roleTag(roleOf(g, p.id))}</span>
+      <span>${pos}<b class="num">#${esc(p.num)}</b> ${esc(p.name)} ${tags(g, p.id)}</span>
       <span class="muted small num">${L.PTS} pt${L.PTS === 1 ? '' : 's'}${L.PF ? ` · <span class="fouls-txt">${L.PF}F</span>` : ''}</span></button>`;
   };
   const names = ids => ids.map(id => esc(g.players.find(p => p.id === id).name)).join(', ');
@@ -731,7 +908,7 @@ function subModal() {
     return `<button class="btn-block plan-go" data-action="sub-plan" data-part="${part}">
       ▶ Planned ${esc(g.period)} ${part === 'start' ? 'start' : 'sub'}<br>
       <span class="small">In: ${names(goingIn)}${goingOut.length ? ` · Out: ${names(goingOut)}` : ''}</span>
-      ${missingPG(g, ids) ? '<br><span class="small pg-warn">⚠ Leaves no point guard on the court</span>' : ''}</button>`;
+      ${groupWarnings(g, ids).length ? `<br><span class="small">${warnHTML(groupWarnings(g, ids))}</span>` : ''}</button>`;
   }).join('');
   const full = court.length >= COURT_SIZE;
   const hint = !full && !subPick.out ? `Tap bench players to put them on the court (${court.length}/${COURT_SIZE}).`
@@ -739,7 +916,7 @@ function subModal() {
   const html = `
     <h2 style="margin-top:0">Substitution · ${esc(g.period)}</h2>
     <p class="muted small" style="margin-top:-4px">${hint}</p>
-    ${missingPG(g, [...onIds]) ? '<p class="pg-warn small" style="margin-top:-4px">⚠ No point guard on the court</p>' : ''}
+    ${groupWarnings(g, [...onIds]).length ? `<p class="small" style="margin-top:-4px">${warnHTML(groupWarnings(g, [...onIds]), 'On the court: ')}</p>` : ''}
     ${planned}
     <div class="sub-cols">
       <div><div class="sub-h">On court <span class="muted num">${court.length}/${COURT_SIZE}</span></div>
@@ -757,18 +934,27 @@ let planEdit = null;
 function planModal() {
   const g = getGame(state.gameId); if (!g || !planEdit) return;
   const { q, part } = planEdit;
-  const on = new Set(planFor(g, q, part));
+  const order = planFor(g, q, part), on = new Set(order);
+  const slots = order.length === COURT_SIZE ? `
+    <div class="sub-h">Positions <span class="muted small" style="font-weight:400">— tap two players to swap</span></div>
+    <div class="slot-list">${order.map((id, i) => {
+      const p = g.players.find(x => x.id === id);
+      return `<button class="slot ${planEdit.slot === i ? 'sel' : ''}" data-action="plan-slot" data-i="${i}">
+        <b class="pos-txt">${POSITIONS[i]}</b> <span>#${esc(p.num)} ${esc(p.name)} ${tags(g, id)}</span></button>`;
+    }).join('')}</div>
+    <div class="sub-h" style="margin-top:12px">Players</div>` : '';
   const counts = planCounts(g), lines = box(g).lines;
   const list = [...g.players].sort(byNumber).map(p => {
     const pf = (lines[p.id] || emptyLine()).PF;
     return `<button class="sub-chip ${on.has(p.id) ? 'sel' : ''} ${pf >= 5 ? 'f5' : ''}" data-action="plan-toggle" data-id="${p.id}">
-      <span><b class="num">#${esc(p.num)}</b> ${esc(p.name)} ${roleTag(roleOf(g, p.id))}</span>
+      <span><b class="num">#${esc(p.num)}</b> ${esc(p.name)} ${tags(g, p.id)}</span>
       <span class="muted small">${counts[p.id]} shift${counts[p.id] === 1 ? '' : 's'} planned</span></button>`;
   }).join('');
   const html = `
     <h2 style="margin-top:0">${q} · ${SHIFTS[part]}</h2>
     <p class="muted small" style="margin-top:-4px">${planEdit.msg || `Tap players to pick ${COURT_SIZE} (${on.size}/${COURT_SIZE}).`}</p>
-    ${missingPG(g, [...on]) ? '<p class="pg-warn small" style="margin-top:-4px">⚠ No point guard in this group</p>' : ''}
+    ${groupWarnings(g, [...on]).length ? `<p class="small" style="margin-top:-4px">${warnHTML(groupWarnings(g, [...on]))}</p>` : ''}
+    ${slots}
     <div class="plan-pick">${list}</div>
     <div class="row" style="margin-top:12px">
       <button class="grow" data-action="plan-suggest">✨ Suggest</button>
@@ -797,6 +983,7 @@ function gameDetailsModal() {
 
 /* ---------- Actions ---------- */
 function record(g, s, p) {
+  startQuarter(g);   // the first stat of a quarter locks in who started it
   g.events.push({ id: uid(), p: p || null, s, q: g.period, t: Date.now() });
   save(); buzz();
 }
@@ -819,12 +1006,8 @@ const actions = {
   sub: el => { state.sub = el.dataset.sub; render(); },
   period: el => {
     const g = getGame(state.gameId);
-    const prev = onCourt(g).map(p => p.id);
     g.period = el.dataset.q;
-    if (!(g.lineups && g.lineups[g.period])) {   // new quarter starts with its planned five, else the current five
-      const planned = planFor(g, g.period, 'start');
-      setCourt(g, planned.length ? placeLineup(g, planned, prev) : prev);
-    }
+    syncLineup(g);
     if (!onCourt(g).some(p => p.id === state.selected)) state.selected = null;
     save(); render();
   },
@@ -856,7 +1039,9 @@ const actions = {
   },
   'sub-plan': el => {
     const g = getGame(state.gameId);
-    setCourt(g, placeLineup(g, planFor(g, g.period, el.dataset.part), onCourt(g).map(p => p.id)));
+    if (el.dataset.part === 'sub') startQuarter(g);   // a mid-quarter change means the quarter is under way
+    const planned = planFor(g, g.period, el.dataset.part);
+    setCourt(g, planned.length === COURT_SIZE ? [...planned] : placeLineup(g, planned, onCourt(g).map(p => p.id)));
     if (!onCourt(g).some(p => p.id === state.selected)) state.selected = null;
     subPick = { out: null, in: null, last: `✓ Planned ${el.dataset.part === 'start' ? 'start' : 'sub'} is on the court` };
     save(); buzz(); render(); subModal();
@@ -864,17 +1049,35 @@ const actions = {
   'plan-edit': el => { planEdit = { q: el.dataset.q, part: el.dataset.part }; planModal(); },
   'plan-toggle': el => {
     const g = getGame(state.gameId);
-    const ids = planFor(g, planEdit.q, planEdit.part), id = el.dataset.id;
-    planEdit.msg = '';
-    if (ids.includes(id)) setPlan(g, planEdit.q, planEdit.part, ids.filter(x => x !== id));
-    else if (ids.length >= COURT_SIZE) planEdit.msg = `Already ${COURT_SIZE} picked — tap someone to take them off first.`;
-    else setPlan(g, planEdit.q, planEdit.part, [...ids, id]);
+    const { q, part } = planEdit;
+    const ids = planFor(g, q, part), id = el.dataset.id;
+    planEdit.msg = ''; planEdit.slot = null;
+    if (ids.includes(id)) {
+      if (ids.length === COURT_SIZE) planEdit.lastFull = ids;   // so a swap keeps everyone else in her spot
+      setPlan(g, q, part, ids.filter(x => x !== id));
+    } else if (ids.length >= COURT_SIZE) planEdit.msg = `Already ${COURT_SIZE} picked — tap someone to take them off first.`;
+    else setPlan(g, q, part, arrangeGroup(g, q, part, [...ids, id], planEdit.lastFull || prevGroup(g, q, part)));
+    unpinForPlan(g, q, part);
+    save(); render(); planModal();
+  },
+  'plan-slot': el => {
+    const g = getGame(state.gameId);
+    const ids = planFor(g, planEdit.q, planEdit.part), i = Number(el.dataset.i), j = planEdit.slot;
+    if (j == null || j === i) { planEdit.slot = j === i ? null : i; planModal(); return; }
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    setPlan(g, planEdit.q, planEdit.part, ids);
+    planEdit.slot = null; planEdit.lastFull = ids;
+    planEdit.msg = `${g.players.find(p => p.id === ids[i]).name} → ${POSITIONS[i]}, ${g.players.find(p => p.id === ids[j]).name} → ${POSITIONS[j]}`;
+    unpinForPlan(g, planEdit.q, planEdit.part);
     save(); render(); planModal();
   },
   'plan-suggest': () => {
     const g = getGame(state.gameId);
-    setPlan(g, planEdit.q, planEdit.part, suggestShift(g, planEdit.q, planEdit.part));
-    planEdit.msg = 'Suggested the players with the fewest planned shifts.';
+    const { q, part } = planEdit, cur = planFor(g, q, part);
+    planEdit.slot = null;
+    setPlan(g, q, part, arrangeGroup(g, q, part, suggestShift(g, q, part), cur.length === COURT_SIZE ? cur : prevGroup(g, q, part)));
+    unpinForPlan(g, planEdit.q, planEdit.part);
+    planEdit.msg = 'Suggested the players with the fewest planned shifts who fit the group rules.';
     save(); render(); planModal();
   },
   'plan-auto': () => {
@@ -883,9 +1086,23 @@ const actions = {
     if (hasPlan && !confirm('Replace your current plan with an evenly balanced rotation?')) return;
     g.plan = {};
     const season = seasonQuarters(g);
-    shiftOrder().forEach(([q, part]) => setPlan(g, q, part, suggestShift(g, q, part, season)));
+    shiftOrder().forEach(([q, part]) => {
+      setPlan(g, q, part, arrangeGroup(g, q, part, suggestShift(g, q, part, season)));
+      unpinForPlan(g, q, part);
+    });
     save(); render(); toast('Rotation filled — tap any line to adjust');
   },
+  'plan-use': el => { const g = getGame(state.gameId); unpinForPlan(g, el.dataset.q, 'start'); save(); render(); },
+  mix: el => {
+    db.gradeMix = db.gradeMix || {};
+    const gr = el.dataset.gr, n = (db.gradeMix[gr] || 0) + Number(el.dataset.d);
+    const others = Object.entries(db.gradeMix).reduce((s, [k, v]) => s + (k === gr ? 0 : v), 0);
+    if (n < 0 || n + others > COURT_SIZE) { toast(`A group only has ${COURT_SIZE} spots`); return; }
+    db.gradeMix[gr] = n; save(); render();
+    toast('Tap Auto-fill to apply the new mix');
+  },
+  'season-mode': el => { state.seasonMode = el.dataset.mode; render(); },
+  'share-season': () => shareFile(`${today()}_${db.teamName.replace(/[^a-z0-9]+/gi, '-')}_season.csv`, seasonCSV(), 'text/csv'),
   'plan-clear': () => {
     if (!confirm('Clear the whole plan?')) return;
     getGame(state.gameId).plan = {}; save(); render();
@@ -958,19 +1175,23 @@ const actions = {
   },
 };
 function closeModalIfOpen() { if ($modal.open) closeModal(); }
+// Editing a quarter's planned start is the newest intent, so a not-yet-started quarter goes back to following the plan
+function unpinForPlan(g, q, part) {
+  if (part === 'start' && g.pinned && !isStarted(g, q)) delete g.pinned[q];
+}
 
 const forms = {
   'add-player': (f, fd) => {
     const num = fd.get('num').trim(), name = fd.get('name').trim();
     if (!num || !name) return;
     if (db.roster.some(p => p.num === num) && !confirm(`#${num} is already on the roster. Add anyway?`)) return;
-    db.roster.push({ id: uid(), num, name, role: fd.get('role') || '' }); save(); render();
+    db.roster.push({ id: uid(), num, name, role: fd.get('role') || '', grade: fd.get('grade') || '' }); save(); render();
     const input = $app.querySelector('[data-form="add-player"] input[name="num"]'); if (input) input.focus();
     toast(`Added #${num} ${name}`);
   },
   'edit-player': (f, fd) => {
     const p = db.roster.find(x => x.id === f.dataset.id); if (!p) return;
-    p.num = fd.get('num').trim(); p.name = fd.get('name').trim(); p.role = fd.get('role') || '';
+    p.num = fd.get('num').trim(); p.name = fd.get('name').trim(); p.role = fd.get('role') || ''; p.grade = fd.get('grade') || '';
     save(); closeModal(); render();
   },
   'new-game': (f, fd) => {
@@ -980,8 +1201,8 @@ const forms = {
     const g = { id: uid(), created: Date.now(), opponent: fd.get('opponent').trim(), date: fd.get('date'),
       home: fd.get('home') === '1', period: 'Q1', final: false, players, lineups: {}, events: [] };
     db.games.push(g); save(); closeModal();
-    Object.assign(state, { view: 'game', gameId: g.id, sub: 'track', selected: null }); render(); window.scrollTo(0, 0);
-    actions['sub-modal']();   // pick the starting five right away
+    // Start on the Plan tab to work out the lineup first
+    Object.assign(state, { view: 'game', gameId: g.id, sub: 'plan', selected: null }); render(); window.scrollTo(0, 0);
   },
   'game-players': (f, fd) => {
     const g = getGame(state.gameId);

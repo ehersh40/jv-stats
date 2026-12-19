@@ -285,3 +285,31 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 .check-list label { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .check-list label:last-child { border-bottom: 0; }
 .check-list input { width: 22px; height: 22px; accent-color: var(--accent); }
+
+/* ===== Printing (Plan → Print roster & lineups) ===== */
+#print { display: none; }
+@media print {
+  @page { size: letter; margin: 0.5in; }
+  html, body { background: #fff !important; color: #000 !important; padding: 0 !important; }
+  body > *:not(#print) { display: none !important; }
+  #print { display: block; font: 14pt/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .print-page { break-after: page; page-break-after: always; }
+  .print-page:last-child { break-after: auto; page-break-after: auto; }
+  .ph { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #000; padding-bottom: 6px; }
+  .ph-t { font-size: 20pt; font-weight: 800; }
+  #print h2 { font-size: 16pt; margin: 14px 0 8px; }
+  #print table { border-collapse: collapse; width: 100%; }
+  .p-roster th, .p-roster td { border: 1px solid #000; padding: 7px 12px; text-align: left; font-size: 16pt; }
+  .p-roster th { font-size: 12pt; background: #eee; }
+  .p-roster .p-num { width: 1in; text-align: center; font-weight: 800; }
+  .p-qs { display: grid; grid-template-columns: 1fr 1fr; gap: 0.2in; }
+  .p-q { border: 2px solid #000; border-radius: 6px; padding: 8px 10px; break-inside: avoid; }
+  .p-qh { font-size: 18pt; font-weight: 800; }
+  .p-part { font-size: 10pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin: 8px 0 2px; color: #444; }
+  .p-line td { padding: 3px 4px; border-bottom: 1px solid #bbb; font-size: 13pt; }
+  .p-line .p-pos { width: 0.4in; font-weight: 800; font-size: 11pt; }
+  .p-line .p-num { width: 0.45in; font-weight: 800; text-align: right; padding-right: 10px; }
+  .p-line td { text-align: left; }
+  .p-empty { color: #777; }
+  .p-foot { font-size: 11pt; color: #444; margin-top: 10px; }
+}

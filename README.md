@@ -83,6 +83,10 @@ Open it once with internet access. After that it works offline.
    - A group that breaks a rule shows a warning, like **⚠ No point guard** or **⚠ Only 1 of 2 5th graders**.
      It's a warning only; you can still use that lineup.
    - **Playing time** shows each player's planned shifts next to the quarters she actually played.
+   - **🖨 Print roster & lineups** prints two pages: page 1 is the dressed roster (numbers and names) for the
+     scorer, and page 2 shows each quarter's start and mid-quarter lineups with positions, as a game-time
+     reference. On a phone, pick your printer (or **Save as PDF**) in the print screen. Choose two-sided
+     printing to get both on one sheet.
    - A quarter's planned five is on the court until the quarter starts (its first stat or opponent basket), so plan
      changes always show up on Track. Once a quarter is under way, use **⇄ Sub** to change who's on;
      **⇄ Sub** also offers the planned mid-quarter change as one button.

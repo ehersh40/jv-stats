@@ -639,6 +639,7 @@ function viewPlan(g) {
       <button class="grow btn-primary" data-action="plan-auto">✨ Auto-fill fair rotation</button>
       <button class="btn-ghost" data-action="plan-clear">Clear</button>
     </div>
+    <button class="btn-block" style="margin-top:8px" data-action="print-game">🖨 Print roster &amp; lineups</button>
     <p class="muted small">Plan a starting five and a mid-quarter group for each quarter. A quarter’s planned five is on the court until it starts, and ⇄ Sub offers the planned change with one tap.</p>
     <div class="card">
       <b>Every group of 5 needs at least</b>
@@ -748,6 +749,40 @@ function summaryText(g, b = box(g)) {
     lines.push(`${playerLabel(p)}: ${parts.join(', ')}`);
   }
   return lines.join('\n');
+}
+
+/* ---------- Printing: page 1 is the dressed roster for the scorer, page 2 the quarter lineups ---------- */
+function printSheets(g) {
+  const head = `<div class="ph"><div class="ph-t">${esc(db.teamName)} ${g.home ? 'vs' : '@'} ${esc(g.opponent)}</div><div>${fmtDate(g.date)}</div></div>`;
+  const roster = [...g.players].sort(byNumber).map(p =>
+    `<tr><td class="p-num">${esc(p.num)}</td><td>${esc(p.name)}</td></tr>`).join('');
+  let anyStays = false;
+  const group = (q, part) => {
+    const ids = planFor(g, q, part), full = ids.length === COURT_SIZE;
+    const stays = new Set(part === 'sub' ? planFor(g, q, 'start') : []);
+    const rows = ids.map((id, i) => {
+      const p = g.players.find(x => x.id === id);
+      if (stays.has(id)) anyStays = true;
+      return `<tr><td class="p-pos">${full ? POSITIONS[i] : ''}</td><td class="p-num">${esc(p.num)}</td><td>${esc(p.name)}${stays.has(id) ? ' ⚓' : ''}</td></tr>`;
+    }).join('');
+    return `<div class="p-part">${part === 'start' ? 'Start' : 'Mid-quarter'}</div>
+      <table class="p-line">${rows || '<tr><td class="p-empty">—</td></tr>'}</table>`;
+  };
+  const quarters = PLAN_QS.map(q => `<div class="p-q"><div class="p-qh">${q}</div>${group(q, 'start')}${group(q, 'sub')}</div>`).join('');
+  const planned = shiftOrder().some(([q, part]) => planFor(g, q, part).length);
+  return `
+    <section class="print-page">
+      ${head}
+      <h2>Roster</h2>
+      <table class="p-roster"><tr><th>#</th><th>Player</th></tr>${roster}</table>
+      <p class="p-foot">${g.players.length} players</p>
+    </section>
+    ${planned ? `<section class="print-page">
+      ${head}
+      <h2>Lineups</h2>
+      <div class="p-qs">${quarters}</div>
+      ${anyStays ? '<p class="p-foot">⚓ stays on for the whole quarter</p>' : ''}
+    </section>` : ''}`;
 }
 
 function csvCell(v) { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
@@ -1197,6 +1232,10 @@ const actions = {
   },
   'season-mode': el => { state.seasonMode = el.dataset.mode; render(); },
   'share-season': () => shareFile(`${today()}_${db.teamName.replace(/[^a-z0-9]+/gi, '-')}_season.csv`, seasonCSV(), 'text/csv'),
+  'print-game': () => {
+    document.getElementById('print').innerHTML = printSheets(getGame(state.gameId));
+    window.print();
+  },
   'plan-clear': () => {
     if (!confirm('Clear the whole plan?')) return;
     getGame(state.gameId).plan = {}; save(); render();

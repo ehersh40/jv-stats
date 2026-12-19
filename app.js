@@ -333,6 +333,8 @@ function render() {
   const views = { games: viewGames, season: viewSeason, roster: viewRoster, settings: viewSettings, game: viewGame };
   $app.innerHTML = (views[state.view] || viewGames)();
   if (state.view === 'game' && state.sub === 'track') requestWakeLock(); else releaseWakeLock();
+  const img = document.getElementById('stats-img');
+  if (img) img.src = statsImage(getGame(state.gameId)).toDataURL('image/png');
 }
 
 function viewGames() {
@@ -677,6 +679,7 @@ function viewBox(g, b) {
   }).join('');
   const qs = periodsPlayed(g, b);
   return `
+    <button class="btn-block" style="margin-bottom:10px" data-action="share-image">📸 Share stats image for parents</button>
     <div class="table-wrap"><table>
       <tr><th class="name">Player</th>${cols.map(c => `<th>${c}</th>`).join('')}</tr>
       ${rows}
@@ -707,8 +710,15 @@ function positionsTable(g, qs) {
 
 function viewShare(g, b) {
   return `
+    <h2 style="margin-top:0">For parents</h2>
     <div class="stack">
-      <button class="btn-primary btn-big" data-action="share-csv">📤 Share CSV file</button>
+      <button class="btn-primary btn-big" data-action="share-image">📸 Share stats image</button>
+      <p class="muted small" style="margin:0">Opens your phone's share menu: pick <b>TeamSnap ONE</b>, or <b>Save Image</b> and attach it in a TeamSnap message or post. It shows points, shooting, rebounds, assists, steals and blocks. Turnovers and fouls stay off.</p>
+      <img class="stats-img" id="stats-img" alt="Stats image preview">
+    </div>
+    <h2>Other ways to share</h2>
+    <div class="stack">
+      <button data-action="share-csv">📤 Share CSV file</button>
       <button data-action="share-text">💬 Share text summary</button>
       <button data-action="copy-text">📋 Copy text summary</button>
       <button class="btn-ghost" data-action="download-csv">⬇️ Download CSV</button>
@@ -912,6 +922,91 @@ async function shareText(g) {
   if (navigator.share) {
     try { await navigator.share({ text }); } catch (e) { if (e.name !== 'AbortError') copyText(text); }
   } else copyText(text);
+}
+// A picture of the box score for parents (TeamSnap, texts). Leaves out turnovers and fouls on purpose.
+function statsImage(g) {
+  const b = box(g), r = result(g, b), T = b.team;
+  const cols = [['PTS', L => L.PTS], ['FG', L => `${L.FGM}-${L.FGA}`]];
+  if (T.TPA) cols.push(['3PT', L => `${L.TPM}-${L.TPA}`]);
+  cols.push(['FT', L => `${L.FTM}-${L.FTA}`], ['REB', L => L.OREB + L.DREB], ['AST', L => L.AST], ['STL', L => L.STL]);
+  if (T.BLK) cols.push(['BLK', L => L.BLK]);
+  const pad = 48, numW = 76, nameW = 280, colW = 100, rowH = 62, font = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  const W = Math.max(1080, pad * 2 + numW + nameW + cols.length * colW);
+  const players = [...g.players].sort(byNumber);
+  const qs = periodsPlayed(g, b);
+  const headH = 250, qH = 3 * 56 + 40, tableH = (players.length + 2) * rowH + 30, footH = 70;
+  const H = headH + qH + tableH + footH;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const txt = (s, X, Y, size, opts = {}) => {
+    x.font = `${opts.weight || 400} ${size}px ${font}`;
+    x.fillStyle = opts.color || '#111827';
+    x.textAlign = opts.align || 'left';
+    x.textBaseline = 'middle';
+    let str = String(s);
+    if (opts.max) while (str.length > 1 && x.measureText(str).width > opts.max) str = str.slice(0, -2) + '…';
+    x.fillText(str, X, Y);
+  };
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  // Header
+  x.fillStyle = '#1e3a8a'; x.fillRect(0, 0, W, headH);
+  txt(`${db.teamName} ${g.home ? 'vs' : '@'} ${g.opponent}`, pad, 62, 40, { weight: 800, color: '#fff', max: W - pad * 2 });
+  txt(fmtDate(g.date), pad, 112, 28, { color: '#c7d2fe' });
+  const verdict = r === 'W' ? 'WIN' : r === 'L' ? 'LOSS' : r === 'T' ? 'TIE' : 'IN PROGRESS';
+  txt(`${b.team.PTS} – ${b.opp}`, pad, 186, 76, { weight: 800, color: '#fff' });
+  txt(verdict, W - pad, 186, 40, { weight: 800, align: 'right',
+    color: r === 'W' ? '#86efac' : r === 'L' ? '#fca5a5' : '#e5e7eb' });
+  // By quarter
+  let y = headH + 40;
+  const qX = i => pad + nameW + 60 + i * 110;
+  qs.forEach((q, i) => txt(q, qX(i), y, 26, { weight: 700, color: '#6b7280', align: 'center' }));
+  txt('Final', qX(qs.length), y, 26, { weight: 700, color: '#6b7280', align: 'center' });
+  [[db.teamName, 'us', b.team.PTS], [g.opponent, 'them', b.opp]].forEach(([name, k, tot], j) => {
+    const ry = y + 56 * (j + 1);
+    txt(name, pad, ry, 30, { weight: 600, max: nameW + 40 });
+    qs.forEach((q, i) => txt(b.byQ[q][k], qX(i), ry, 30, { align: 'center' }));
+    txt(tot, qX(qs.length), ry, 32, { weight: 800, align: 'center' });
+  });
+  // Player table
+  y = headH + qH + 20;
+  const colX = i => pad + numW + nameW + i * colW + colW / 2;
+  x.fillStyle = '#f3f4f6'; x.fillRect(0, y, W, rowH);
+  txt('#', pad + numW / 2, y + rowH / 2, 24, { weight: 700, color: '#6b7280', align: 'center' });
+  txt('Player', pad + numW, y + rowH / 2, 24, { weight: 700, color: '#6b7280' });
+  cols.forEach(([h], i) => txt(h, colX(i), y + rowH / 2, 24, { weight: 700, color: '#6b7280', align: 'center' }));
+  const top = players.reduce((m, p) => Math.max(m, (b.lines[p.id] || emptyLine()).PTS), 0);
+  const row = (num, name, L, bold) => {
+    y += rowH;
+    if (bold) { x.fillStyle = '#e0e7ff'; x.fillRect(0, y, W, rowH); }
+    x.fillStyle = '#e5e7eb'; x.fillRect(pad, y + rowH - 1, W - pad * 2, 1);
+    const cy = y + rowH / 2;
+    txt(num, pad + numW / 2, cy, 30, { weight: 800, align: 'center' });
+    txt(name, pad + numW, cy, 30, { weight: bold ? 800 : 500, max: nameW - 12 });
+    cols.forEach(([, f], i) => txt(f(L), colX(i), cy, 30, {
+      weight: bold || (i === 0 && top > 0 && L.PTS === top) ? 800 : 400,
+      color: i === 0 && !bold && top > 0 && L.PTS === top ? '#1d4ed8' : '#111827', align: 'center' }));
+  };
+  players.forEach(p => row(p.num, p.name, b.lines[p.id] || emptyLine(), false));
+  row('', 'Team', T, true);
+  txt('JV Stats', W - pad, H - 36, 22, { color: '#9ca3af', align: 'right' });
+  return c;
+}
+const imageName = g => csvFileName(g, 'png');
+async function shareImage(g) {
+  const blob = await new Promise(res => statsImage(g).toBlob(res, 'image/png'));
+  const name = imageName(g);
+  const file = new File([blob], name, { type: 'image/png' });
+  const save = () => {
+    const url = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement('a'), { href: url, download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); }
+    catch (e) { if (e.name !== 'AbortError') { save(); toast('Sharing failed — saved the image instead'); } }
+  } else { save(); toast('Image saved — attach it in TeamSnap'); }
 }
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); toast('Copied — paste into a text'); }
@@ -1297,6 +1392,7 @@ const actions = {
   'share-game': () => shareGame(getGame(state.gameId)),
   'import-game': () => document.getElementById('import-file').click(),
   'share-text': () => shareText(getGame(state.gameId)),
+  'share-image': () => shareImage(getGame(state.gameId)),
   'copy-text': () => copyText(summaryText(getGame(state.gameId))),
   'download-csv': () => { const g = getGame(state.gameId); download(csvFileName(g), gameCSV(g), 'text/csv'); },
   backup: () => download(`jv-stats-backup_${today()}.json`, JSON.stringify(db, null, 2), 'application/json'),

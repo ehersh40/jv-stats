@@ -105,6 +105,10 @@ Open it once with internet access. After that it works offline.
    - The screen stays awake while tracking, on phones that support it.
    - The **Box Score** tab lists the positions each player played in each quarter (also in the CSV).
 5. **End game**, then **Share:**
+   - **📸 Share stats image** (also at the top of **Box Score**) makes a picture of the final score, points by quarter
+     and each player's points, shooting, rebounds, assists, steals and blocks. Turnovers and fouls are left off.
+     Pick **TeamSnap ONE** in the share menu, or **Save Image** and attach it to a TeamSnap message or post.
+     A preview is shown on the Share tab.
    - **Share CSV file** opens the phone's share sheet (Messages, email, Drive…).
    - **Share/Copy text summary** gives a readable recap that's good for a group text to parents.
    - **Download CSV** saves the file to the phone.

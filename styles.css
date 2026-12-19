@@ -206,6 +206,15 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1p
 .slot .pos-txt { width: 22px; }
 .slot.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
 .link { color: var(--accent); font-weight: 700; text-decoration: underline; cursor: pointer; }
+.mix-item .toggle { width: 62px; font-size: 14px; border: 1px solid var(--line); background: transparent; color: var(--muted); }
+.mix-item .toggle.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.star { margin-left: 4px; color: var(--warn); font-size: 12px; }
+.star-btn { min-height: 46px; width: 46px; padding: 0; font-size: 22px; background: transparent; color: var(--muted); }
+.star-btn.on { color: var(--warn); }
+.pchip.stays { border-color: var(--accent); }
+.anchor { font-size: 11px; font-weight: 700; color: var(--accent); }
+td.good { color: var(--good); font-weight: 700; }
+td.bad { color: var(--bad); font-weight: 700; }
 
 /* ===== Season ===== */
 .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 4px; }

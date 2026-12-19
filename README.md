@@ -65,7 +65,7 @@ Open it once with internet access. After that it works offline.
 ## Using the app
 
 1. **Roster tab:** add each player's number, name, role (**PG** point guard, **F** forward or **U** utility)
-   and grade (3rd–12th). Tap **Edit** to change them later.
+   and grade (3rd–12th). Tap **Edit** to change them later. Tap **☆** to mark up to 5 starters (**★**).
 2. **Games → + New Game:** enter the opponent, date and home/away, and uncheck anyone not dressed.
    The game opens on the **Plan** tab.
 3. **Plan:** set a starting five and a mid-quarter group for each quarter. The bench for each group is listed under it.
@@ -73,6 +73,10 @@ Open it once with internet access. After that it works offline.
      (for example 2 5th graders and 2 6th graders). The grade mix is saved for every game.
    - **✨ Auto-fill fair rotation** follows those rules, spreads shifts as evenly as possible, rests players who just
      came off, and gives any extra shifts to whoever has played the fewest quarters this season. Tap any group to adjust it.
+   - **Options** (turn each on or off; saved for every game):
+     - **Start Q1 with my starters** puts your ★ starters in Q1's starting five.
+     - **Keep 1 player on for the whole quarter** keeps one girl from each quarter's starting five on through the
+       mid-quarter change (marked **⚓ stays on**). It picks a point guard first and rotates who it is.
    - Each full group shows its positions (**PG, F, F, C, IG**), exactly as they'll appear on Track. Positions are
      filled from roster roles, and players staying on from the group before keep their spot. To change them,
      tap the group, then tap two players under **Positions** to swap them.
@@ -107,6 +111,8 @@ Open it once with internet access. After that it works offline.
    Importing the same game again asks whether to replace your copy.
 7. **Season tab:** record, team averages and every player's totals or per-game numbers across all games,
    including games played (GP) and quarters played. **Share season CSV** sends it as a spreadsheet.
+   **Rotation styles** compares finished games where someone stayed on through the mid-quarter change against
+   games with a full line change (record, points, allowed, margin).
 8. **Settings:** change the team name, **Back up** all data to a file, and **Restore** it on a new phone.
 
 ### About texting the CSV

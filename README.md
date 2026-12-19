@@ -119,6 +119,9 @@ Open it once with internet access. After that it works offline.
    Importing the same game again asks whether to replace your copy.
 7. **Season tab:** record, team averages and every player's totals or per-game numbers across all games,
    including games played (GP) and quarters played. **Share season CSV** sends it as a spreadsheet.
+   **📸 Share season image** makes a picture for parents with each player's games played (GP), quarters played
+   (QTRS) and quarters per game (Q/G), plus points, points per game, rebounds, assists and steals (no turnovers or fouls).
+   A preview is shown under the button. To post it in TeamSnap, save the image (e.g. to Drive or Photos) and attach it.
    **Rotation styles** compares finished games where someone stayed on through the mid-quarter change against
    games with a full line change (record, points, allowed, margin).
 8. **Settings:** change the team name, **Back up** all data to a file, and **Restore** it on a new phone.

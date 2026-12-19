@@ -335,6 +335,8 @@ function render() {
   if (state.view === 'game' && state.sub === 'track') requestWakeLock(); else releaseWakeLock();
   const img = document.getElementById('stats-img');
   if (img) img.src = statsImage(getGame(state.gameId)).toDataURL('image/png');
+  const simg = document.getElementById('season-img');
+  if (simg) simg.src = seasonImage().toDataURL('image/png');
 }
 
 function viewGames() {
@@ -471,7 +473,11 @@ function viewSeason() {
     </table></div>
     <p class="muted small">${G} game${G === 1 ? '' : 's'}${live ? `, including ${live} still in progress` : ''}. GP counts games a player got on the court; per-game numbers divide by her GP. Swipe the table sideways for every column.</p>
     ${rotationCompare()}
-    <button class="btn-block" data-action="share-season">📤 Share season CSV</button>
+    <h2>For parents</h2>
+    <button class="btn-primary btn-big btn-block" data-action="share-season-image">📸 Share season image</button>
+    <p class="muted small">Games played, quarters played and quarters per game for every player, plus points, rebounds, assists and steals. Turnovers and fouls stay off.</p>
+    <img class="stats-img" id="season-img" alt="Season image preview">
+    <button class="btn-block" style="margin-top:12px" data-action="share-season">📤 Share season CSV</button>
   `;
 }
 // Finished games grouped by how the plan handled the mid-quarter change, to see which works better
@@ -923,79 +929,115 @@ async function shareText(g) {
     try { await navigator.share({ text }); } catch (e) { if (e.name !== 'AbortError') copyText(text); }
   } else copyText(text);
 }
-// A picture of the box score for parents (TeamSnap, texts). Leaves out turnovers and fouls on purpose.
-function statsImage(g) {
-  const b = box(g), r = result(g, b), T = b.team;
-  const cols = [['PTS', L => L.PTS], ['FG', L => `${L.FGM}-${L.FGA}`]];
-  if (T.TPA) cols.push(['3PT', L => `${L.TPM}-${L.TPA}`]);
-  cols.push(['FT', L => `${L.FTM}-${L.FTA}`], ['REB', L => L.OREB + L.DREB], ['AST', L => L.AST], ['STL', L => L.STL]);
-  if (T.BLK) cols.push(['BLK', L => L.BLK]);
-  const pad = 48, numW = 76, nameW = 280, colW = 100, rowH = 62, font = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+/* ---------- Share images for parents (TeamSnap, texts) ---------- */
+// Draws a card: a colored header, an optional score-by-quarter block, then a stats table.
+// cols: [[heading, cell(row)]], rows: [{ num, name, bold, hi }], hiCol: column whose top value is highlighted.
+function cardImage({ title, sub, big, badge, badgeColor, quarters, cols, rows, notes = [] }) {
+  const pad = 48, numW = 76, nameW = 280, colW = 104, rowH = 62, font = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
   const W = Math.max(1080, pad * 2 + numW + nameW + cols.length * colW);
-  const players = [...g.players].sort(byNumber);
-  const qs = periodsPlayed(g, b);
-  const headH = 250, qH = 3 * 56 + 40, tableH = (players.length + 2) * rowH + 30, footH = 70;
+  const headH = 250, qH = quarters ? 3 * 56 + 40 : 0, tableH = (rows.length + 1) * rowH + 30, footH = 50 + notes.length * 36;
   const H = headH + qH + tableH + footH;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const x = c.getContext('2d');
-  const txt = (s, X, Y, size, opts = {}) => {
-    x.font = `${opts.weight || 400} ${size}px ${font}`;
-    x.fillStyle = opts.color || '#111827';
-    x.textAlign = opts.align || 'left';
+  const txt = (s, X, Y, size, o = {}) => {
+    x.font = `${o.weight || 400} ${size}px ${font}`;
+    x.fillStyle = o.color || '#111827';
+    x.textAlign = o.align || 'left';
     x.textBaseline = 'middle';
     let str = String(s);
-    if (opts.max) while (str.length > 1 && x.measureText(str).width > opts.max) str = str.slice(0, -2) + '…';
+    if (o.max) while (str.length > 1 && x.measureText(str).width > o.max) str = str.slice(0, -2) + '…';
     x.fillText(str, X, Y);
   };
   x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
   // Header
   x.fillStyle = '#1e3a8a'; x.fillRect(0, 0, W, headH);
-  txt(`${db.teamName} ${g.home ? 'vs' : '@'} ${g.opponent}`, pad, 62, 40, { weight: 800, color: '#fff', max: W - pad * 2 });
-  txt(fmtDate(g.date), pad, 112, 28, { color: '#c7d2fe' });
-  const verdict = r === 'W' ? 'WIN' : r === 'L' ? 'LOSS' : r === 'T' ? 'TIE' : 'IN PROGRESS';
-  txt(`${b.team.PTS} – ${b.opp}`, pad, 186, 76, { weight: 800, color: '#fff' });
-  txt(verdict, W - pad, 186, 40, { weight: 800, align: 'right',
-    color: r === 'W' ? '#86efac' : r === 'L' ? '#fca5a5' : '#e5e7eb' });
-  // By quarter
+  txt(title, pad, 62, 40, { weight: 800, color: '#fff', max: W - pad * 2 });
+  txt(sub, pad, 112, 28, { color: '#c7d2fe', max: W - pad * 2 });
+  txt(big, pad, 186, 76, { weight: 800, color: '#fff' });
+  if (badge) txt(badge, W - pad, 186, 40, { weight: 800, align: 'right', color: badgeColor || '#e5e7eb' });
+  // Score by quarter
   let y = headH + 40;
-  const qX = i => pad + nameW + 60 + i * 110;
-  qs.forEach((q, i) => txt(q, qX(i), y, 26, { weight: 700, color: '#6b7280', align: 'center' }));
-  txt('Final', qX(qs.length), y, 26, { weight: 700, color: '#6b7280', align: 'center' });
-  [[db.teamName, 'us', b.team.PTS], [g.opponent, 'them', b.opp]].forEach(([name, k, tot], j) => {
-    const ry = y + 56 * (j + 1);
-    txt(name, pad, ry, 30, { weight: 600, max: nameW + 40 });
-    qs.forEach((q, i) => txt(b.byQ[q][k], qX(i), ry, 30, { align: 'center' }));
-    txt(tot, qX(qs.length), ry, 32, { weight: 800, align: 'center' });
-  });
-  // Player table
+  if (quarters) {
+    const { qs, teams } = quarters, qX = i => pad + nameW + 60 + i * 110;
+    qs.forEach((q, i) => txt(q, qX(i), y, 26, { weight: 700, color: '#6b7280', align: 'center' }));
+    txt('Final', qX(qs.length), y, 26, { weight: 700, color: '#6b7280', align: 'center' });
+    teams.forEach(([name, byQ, tot], j) => {
+      const ry = y + 56 * (j + 1);
+      txt(name, pad, ry, 30, { weight: 600, max: nameW + 40 });
+      byQ.forEach((v, i) => txt(v, qX(i), ry, 30, { align: 'center' }));
+      txt(tot, qX(qs.length), ry, 32, { weight: 800, align: 'center' });
+    });
+  }
+  // Stats table
   y = headH + qH + 20;
   const colX = i => pad + numW + nameW + i * colW + colW / 2;
   x.fillStyle = '#f3f4f6'; x.fillRect(0, y, W, rowH);
   txt('#', pad + numW / 2, y + rowH / 2, 24, { weight: 700, color: '#6b7280', align: 'center' });
   txt('Player', pad + numW, y + rowH / 2, 24, { weight: 700, color: '#6b7280' });
   cols.forEach(([h], i) => txt(h, colX(i), y + rowH / 2, 24, { weight: 700, color: '#6b7280', align: 'center' }));
-  const top = players.reduce((m, p) => Math.max(m, (b.lines[p.id] || emptyLine()).PTS), 0);
-  const row = (num, name, L, bold) => {
+  rows.forEach(r => {
     y += rowH;
-    if (bold) { x.fillStyle = '#e0e7ff'; x.fillRect(0, y, W, rowH); }
+    if (r.bold) { x.fillStyle = '#e0e7ff'; x.fillRect(0, y, W, rowH); }
     x.fillStyle = '#e5e7eb'; x.fillRect(pad, y + rowH - 1, W - pad * 2, 1);
     const cy = y + rowH / 2;
-    txt(num, pad + numW / 2, cy, 30, { weight: 800, align: 'center' });
-    txt(name, pad + numW, cy, 30, { weight: bold ? 800 : 500, max: nameW - 12 });
-    cols.forEach(([, f], i) => txt(f(L), colX(i), cy, 30, {
-      weight: bold || (i === 0 && top > 0 && L.PTS === top) ? 800 : 400,
-      color: i === 0 && !bold && top > 0 && L.PTS === top ? '#1d4ed8' : '#111827', align: 'center' }));
-  };
-  players.forEach(p => row(p.num, p.name, b.lines[p.id] || emptyLine(), false));
-  row('', 'Team', T, true);
-  txt('JV Stats', W - pad, H - 36, 22, { color: '#9ca3af', align: 'right' });
+    txt(r.num ?? '', pad + numW / 2, cy, 30, { weight: 800, align: 'center' });
+    txt(r.name, pad + numW, cy, 30, { weight: r.bold ? 800 : 500, max: nameW - 12 });
+    cols.forEach(([, f], i) => {
+      const hi = r.hi && r.hi.includes(i);
+      txt(f(r), colX(i), cy, 30, { weight: r.bold || hi ? 800 : 400, color: hi ? '#1d4ed8' : '#111827', align: 'center' });
+    });
+  });
+  y += rowH + 20;
+  notes.forEach(n => { y += 36; txt(n, pad, y - 18, 22, { color: '#6b7280', max: W - pad * 2 - 140 }); });
+  txt('JV Stats', W - pad, H - 30, 22, { color: '#9ca3af', align: 'right' });
   return c;
 }
+// One game: leaves out turnovers and fouls on purpose.
+function statsImage(g) {
+  const b = box(g), r = result(g, b), T = b.team;
+  const cols = [['PTS', s => s.L.PTS], ['FG', s => `${s.L.FGM}-${s.L.FGA}`]];
+  if (T.TPA) cols.push(['3PT', s => `${s.L.TPM}-${s.L.TPA}`]);
+  cols.push(['FT', s => `${s.L.FTM}-${s.L.FTA}`], ['REB', s => s.L.OREB + s.L.DREB], ['AST', s => s.L.AST], ['STL', s => s.L.STL]);
+  if (T.BLK) cols.push(['BLK', s => s.L.BLK]);
+  const players = [...g.players].sort(byNumber);
+  const top = players.reduce((m, p) => Math.max(m, (b.lines[p.id] || emptyLine()).PTS), 0);
+  const rows = players.map(p => {
+    const L = b.lines[p.id] || emptyLine();
+    return { num: p.num, name: p.name, L, hi: top > 0 && L.PTS === top ? [0] : [] };
+  });
+  rows.push({ name: 'Team', L: T, bold: true });
+  const qs = periodsPlayed(g, b);
+  return cardImage({
+    title: `${db.teamName} ${g.home ? 'vs' : '@'} ${g.opponent}`, sub: fmtDate(g.date),
+    big: `${T.PTS} – ${b.opp}`,
+    badge: r === 'W' ? 'WIN' : r === 'L' ? 'LOSS' : r === 'T' ? 'TIE' : 'IN PROGRESS',
+    badgeColor: r === 'W' ? '#86efac' : r === 'L' ? '#fca5a5' : '#e5e7eb',
+    quarters: { qs, teams: [[db.teamName, qs.map(q => b.byQ[q].us), T.PTS], [g.opponent, qs.map(q => b.byQ[q].them), b.opp]] },
+    cols, rows,
+  });
+}
+// The season: playing time first (games and quarters played), then a few stats. No turnovers or fouls.
+function seasonImage() {
+  const S = seasonStats(), T = S.team;
+  const avgQ = s => s.bold ? '' : s.gp ? (s.qtrs / s.gp).toFixed(1) : '0.0';
+  const cols = [['GP', s => s.gp], ['QTRS', s => s.qtrs], ['Q/G', avgQ],
+    ['PTS', s => s.L.PTS], ['PPG', s => s.gp ? (s.L.PTS / s.gp).toFixed(1) : '0.0'],
+    ['REB', s => s.L.OREB + s.L.DREB], ['AST', s => s.L.AST], ['STL', s => s.L.STL]];
+  const rows = [...S.players].sort((a, b) => byNumber(a.p, b.p)).map(s => ({ num: s.p.num, name: s.p.name, ...s }));
+  rows.push({ name: 'Team', gp: S.games, qtrs: '', L: T, bold: true });
+  const live = db.games.filter(g => !g.final).length;
+  return cardImage({
+    title: `${db.teamName} · Season`, sub: `${S.games} game${S.games === 1 ? '' : 's'} through ${fmtDate(db.games.map(g => g.date).sort().pop())}`,
+    big: `${S.w}–${S.l}${S.t ? `–${S.t}` : ''}`, badge: 'RECORD', badgeColor: '#c7d2fe',
+    cols, rows,
+    notes: ['GP = games played · QTRS = quarters on the court · Q/G = quarters per game played',
+      ...(live ? [`Includes ${live} game${live === 1 ? '' : 's'} still in progress.`] : [])],
+  });
+}
 const imageName = g => csvFileName(g, 'png');
-async function shareImage(g) {
-  const blob = await new Promise(res => statsImage(g).toBlob(res, 'image/png'));
-  const name = imageName(g);
+async function shareImage(canvas, name) {
+  const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
   const file = new File([blob], name, { type: 'image/png' });
   const save = () => {
     const url = URL.createObjectURL(blob);
@@ -1392,7 +1434,8 @@ const actions = {
   'share-game': () => shareGame(getGame(state.gameId)),
   'import-game': () => document.getElementById('import-file').click(),
   'share-text': () => shareText(getGame(state.gameId)),
-  'share-image': () => shareImage(getGame(state.gameId)),
+  'share-image': () => { const g = getGame(state.gameId); shareImage(statsImage(g), imageName(g)); },
+  'share-season-image': () => shareImage(seasonImage(), `${today()}_${db.teamName.replace(/[^a-z0-9]+/gi, '-')}_season.png`),
   'copy-text': () => copyText(summaryText(getGame(state.gameId))),
   'download-csv': () => { const g = getGame(state.gameId); download(csvFileName(g), gameCSV(g), 'text/csv'); },
   backup: () => download(`jv-stats-backup_${today()}.json`, JSON.stringify(db, null, 2), 'application/json'),

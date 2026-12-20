@@ -417,11 +417,15 @@ function viewSettings() {
 }
 
 /* ---------- Season stats: every game added together ---------- */
+// A game counts toward the season once it's under way (any stat or score) or marked final, so a game
+// planned ahead of time doesn't drag down per-game averages
+const gamePlayed = g => g.final || g.events.length > 0;
 function seasonStats() {
   const players = {}, team = emptyLine();
   let opp = 0, w = 0, l = 0, t = 0;
   const add = (A, B) => Object.keys(A).forEach(k => { A[k] += B[k] || 0; });
-  db.games.forEach(g => {
+  const list = db.games.filter(gamePlayed);
+  list.forEach(g => {
     const b = box(g), qp = quartersPlayed(g), r = result(g, b);
     if (r === 'W') w++; else if (r === 'L') l++; else if (r === 'T') t++;
     add(team, b.team); opp += b.opp;
@@ -434,14 +438,14 @@ function seasonStats() {
       add(s.L, L);
     });
   });
-  return { players: Object.values(players).filter(s => s.gp), team, opp, games: db.games.length, w, l, t };
+  return { players: Object.values(players).filter(s => s.gp), team, opp, games: list.length, list, w, l, t };
 }
 function viewSeason() {
   const S = seasonStats();
-  if (!S.games) return `<h1>Season</h1><div class="empty">No games yet. Season stats add up here as you play.</div>`;
+  if (!S.games) return `<h1>Season</h1><div class="empty">No games played yet. Season stats add up here as you play.</div>`;
   const avg = state.seasonMode === 'avg';
   const per = (v, gp) => gp ? (v / gp).toFixed(1) : '0.0';
-  const live = db.games.filter(g => !g.final).length;
+  const live = S.list.filter(g => !g.final).length;
   const T = S.team, G = S.games;
   const cols = ['GP', 'Qtrs', 'PTS', 'FG', 'FG%', '3PT', 'FT', 'FT%', 'REB', 'OR', 'AST', 'STL', 'BLK', 'TO', 'PF'];
   const cells = (L, gp, qtrs) => {
@@ -835,6 +839,8 @@ function gameFile(g) {
   return JSON.stringify({ format: GAME_FILE, version: 1, exported: Date.now(), teamName: db.teamName, game: g }, null, 2);
 }
 // Validates an imported game and links its players to this phone's roster (by number + name, then number).
+// IDs end up inside the app's HTML, so an imported ID must be plain letters, numbers, - or _
+const safeId = v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : null;
 function cleanImportedGame(raw) {
   const g = raw && raw.game;
   if (!g || !Array.isArray(g.players) || !Array.isArray(g.events) || typeof g.opponent !== 'string') return null;
@@ -844,11 +850,11 @@ function cleanImportedGame(raw) {
     const open = db.roster.filter(r => !used.has(r.id));
     const mine = open.find(r => r.num === num && r.name.toLowerCase() === name.toLowerCase())
       || (open.filter(r => r.num === num).length === 1 ? open.find(r => r.num === num) : null);
-    idMap[p.id] = mine ? mine.id : p.id;
+    idMap[p.id] = mine ? mine.id : safeId(p.id) || uid();
     used.add(idMap[p.id]);
     return { id: idMap[p.id], num, name, role: ROLES[p.role] ? p.role : '', grade: GRADES.includes(p.grade) ? p.grade : '' };
   });
-  const remap = ids => Array.isArray(ids) ? ids.map(id => idMap[id] || id) : [];
+  const remap = ids => Array.isArray(ids) ? ids.map(id => idMap[id]).filter(Boolean) : [];   // drops anyone not in the game
   const lineups = {}, played = {}, plan = {}, pos = {}, started = {}, pinned = {};
   PERIODS.forEach(q => {
     if (g.started && g.started[q]) started[q] = true;
@@ -856,13 +862,13 @@ function cleanImportedGame(raw) {
     if (g.lineups && Array.isArray(g.lineups[q])) lineups[q] = remap(g.lineups[q]);
     if (g.played && Array.isArray(g.played[q])) played[q] = remap(g.played[q]);
     if (g.pos && g.pos[q] && typeof g.pos[q] === 'object') {
-      pos[q] = Object.fromEntries(Object.entries(g.pos[q]).map(([id, list]) =>
-        [idMap[id] || id, Array.isArray(list) ? list.filter(x => POSITIONS.includes(x)) : []]));
+      pos[q] = Object.fromEntries(Object.entries(g.pos[q]).filter(([id]) => idMap[id]).map(([id, list]) =>
+        [idMap[id], Array.isArray(list) ? list.filter(x => POSITIONS.includes(x)) : []]));
     }
   });
   PLAN_QS.forEach(q => { if (g.plan && g.plan[q]) plan[q] = { start: remap(g.plan[q].start), sub: remap(g.plan[q].sub) }; });
   return {
-    id: typeof g.id === 'string' ? g.id : uid(),
+    id: safeId(g.id) || uid(),
     created: Number(g.created) || Date.now(),
     opponent: g.opponent.trim() || 'Opponent',
     date: /^\d{4}-\d{2}-\d{2}$/.test(g.date) ? g.date : today(),
@@ -871,7 +877,7 @@ function cleanImportedGame(raw) {
     final: !!g.final,
     players, lineups, played, plan, pos, started, pinned, planOrdered: !!g.planOrdered,
     events: g.events.filter(e => e && (e.s in STATS || e.s in OPP)).map(e => ({
-      id: typeof e.id === 'string' ? e.id : uid(), p: e.p ? (idMap[e.p] || e.p) : null,
+      id: safeId(e.id) || uid(), p: (e.p && idMap[e.p]) || null,
       s: e.s, q: PERIODS.includes(e.q) ? e.q : 'Q1', t: Number(e.t) || 0,
     })),
     importedFrom: typeof raw.teamName === 'string' ? raw.teamName : '',
@@ -1026,9 +1032,9 @@ function seasonImage() {
     ['REB', s => s.L.OREB + s.L.DREB], ['AST', s => s.L.AST], ['STL', s => s.L.STL]];
   const rows = [...S.players].sort((a, b) => byNumber(a.p, b.p)).map(s => ({ num: s.p.num, name: s.p.name, ...s }));
   rows.push({ name: 'Team', gp: S.games, qtrs: '', L: T, bold: true });
-  const live = db.games.filter(g => !g.final).length;
+  const live = S.list.filter(g => !g.final).length;
   return cardImage({
-    title: `${db.teamName} · Season`, sub: `${S.games} game${S.games === 1 ? '' : 's'} through ${fmtDate(db.games.map(g => g.date).sort().pop())}`,
+    title: `${db.teamName} · Season`, sub: `${S.games} game${S.games === 1 ? '' : 's'} through ${fmtDate(S.list.map(g => g.date).sort().pop())}`,
     big: `${S.w}–${S.l}${S.t ? `–${S.t}` : ''}`, badge: 'RECORD', badgeColor: '#c7d2fe',
     cols, rows,
     notes: ['GP = games played · QTRS = quarters on the court · Q/G = quarters per game played',
@@ -1320,7 +1326,7 @@ const actions = {
     [ids[i], ids[j]] = [ids[j], ids[i]];
     setPlan(g, planEdit.q, planEdit.part, ids);
     planEdit.slot = null; planEdit.lastFull = ids;
-    planEdit.msg = `${g.players.find(p => p.id === ids[i]).name} → ${POSITIONS[i]}, ${g.players.find(p => p.id === ids[j]).name} → ${POSITIONS[j]}`;
+    planEdit.msg = `${esc(g.players.find(p => p.id === ids[i]).name)} → ${POSITIONS[i]}, ${esc(g.players.find(p => p.id === ids[j]).name)} → ${POSITIONS[j]}`;
     unpinForPlan(g, planEdit.q, planEdit.part);
     save(); render(); planModal();
   },
@@ -1333,7 +1339,7 @@ const actions = {
       cur.length === COURT_SIZE ? cur : prevGroup(g, q, part)));
     unpinForPlan(g, planEdit.q, planEdit.part);
     planEdit.msg = 'Suggested the players with the fewest planned shifts who fit the group rules'
-      + (forced.length ? ` (keeping ${forced.map(id => g.players.find(p => p.id === id).name).join(', ')}).` : '.');
+      + (forced.length ? ` (keeping ${forced.map(id => esc(g.players.find(p => p.id === id).name)).join(', ')}).` : '.');
     save(); render(); planModal();
   },
   'plan-auto': () => {
@@ -1540,11 +1546,22 @@ if ('serviceWorker' in navigator) {
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || reloading) return;   // first install: no reload needed
-    reloading = true; location.reload();         // new version installed: reload once
+    reloading = true;                             // new version installed: reload once, back to the same screen
+    try { sessionStorage.setItem(RESUME_KEY, JSON.stringify({ view: state.view, gameId: state.gameId, sub: state.sub, scroll: scrollY })); } catch (e) {}
+    location.reload();
   });
   window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
 }
 // Ask the browser not to clear our data when space is low
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
-render();
+// After an update reload, pick up on the screen the coach was using
+const RESUME_KEY = 'jvstats.resume';
+try {
+  const r = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null');
+  sessionStorage.removeItem(RESUME_KEY);
+  if (r && (r.view !== 'game' || getGame(r.gameId))) {
+    Object.assign(state, { view: r.view, gameId: r.gameId, sub: r.sub });
+    render(); window.scrollTo(0, r.scroll || 0);
+  } else render();
+} catch (e) { render(); }

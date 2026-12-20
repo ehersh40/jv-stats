@@ -119,6 +119,8 @@ Open it once with internet access. After that it works offline.
    Importing the same game again asks whether to replace your copy.
 7. **Season tab:** record, team averages and every player's totals or per-game numbers across all games,
    including games played (GP) and quarters played. **Share season CSV** sends it as a spreadsheet.
+   A game counts toward the season once it has a stat or score, or is marked final, so games you plan ahead
+   don't lower the per-game averages.
    **📸 Share season image** makes a picture for parents with each player's games played (GP), quarters played
    (QTRS) and quarters per game (Q/G), plus points, points per game, rebounds, assists and steals (no turnovers or fouls).
    A preview is shown under the button. To post it in TeamSnap, save the image (e.g. to Drive or Photos) and attach it.
